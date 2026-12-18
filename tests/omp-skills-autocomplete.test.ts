@@ -143,6 +143,23 @@ describe("hidden skill context and decoration", () => {
 });
 
 describe("native composer completion", () => {
+
+	test("preserves selected text on Tab without a popup and still completes an unselected token", () => {
+		const { composer } = createHarness();
+		composer.setText("$al");
+		expect(composer.completing()).toBe(false);
+		composer.field.fieldSelection.anchor = 0;
+		expect(composer.field.fieldSelection.range(composer.cursor())).toEqual({ from: 0, to: 3 });
+
+		key(composer, "tab");
+		expect(composer.text()).toBe("$al");
+		expect(composer.field.fieldSelection.range(composer.cursor())).toEqual({ from: 0, to: 3 });
+
+		composer.setText("");
+		composer.setText("$al");
+		key(composer, "tab");
+		expect(composer.text()).toBe("$alpha");
+	});
 	test("opens on a valid $ boundary and closes when the token is deleted or becomes invalid", async () => {
 		const { composer } = createHarness();
 		composer.setText("see (");
