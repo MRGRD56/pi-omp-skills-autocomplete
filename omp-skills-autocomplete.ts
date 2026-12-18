@@ -261,6 +261,8 @@ function installSkillTrigger(pi: ExtensionAPI, composer: Composer, getCache: () 
 		if (composer.completing() || (composer.vimMode() !== null && composer.vimMode() !== "insert")) return false;
 		const caret = composer.cursor();
 		const tab = kb.matches(key, "tui.input.tab");
+		// Let the composer handle Tab while text is selected.
+		if (tab && composer.field.fieldSelection?.range(caret)) return false;
 		const acceptPending = pending === caret && (kb.matches(key, "tui.input.submit") || key.raw === "\n");
 		if (!tab && !acceptPending) return false;
 		const span = getSpan(composer.text(), caret);
