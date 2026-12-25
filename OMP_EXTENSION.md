@@ -122,7 +122,7 @@ Validity rules:
 
 ## Native autocomplete and composer integration
 
-`ctx.ui.addAutocompleteProvider(...)` wraps the active host provider; neither the provider chain nor the composer is replaced. The host owns the popup, its layout, navigation, and ordinary acceptance. The extension uses native composer key/edit APIs to open that same popup for `$` and complete a candidate in one edit when acceptance arrives before the popup has refreshed. The draft uses native accent/strong decoration for known tokens.
+`ctx.ui.addAutocompleteProvider(...)` wraps the active host provider; neither the provider chain nor the composer is replaced. For automatic `$` triggers the edit listener calls `composer.showReplacements` synchronously with the full token range and ranked `$name` strings. The host owns layout, navigation, dismissal and acceptance, including immediate Enter. A real Tab can still complete when the caret moves into an existing token without opening a menu. The draft uses native accent/strong decoration for known tokens.
 
 - Skill results are fuzzy-ranked (exact match, prefix, substring, then ordered subsequence), tie-broken by name, and limited to 30. Item values retain the leading `$`.
 - Completion replaces the entire skill-token span, leaves surrounding text and draft atoms intact in one undoable edit, and puts the caret after the inserted value. If a stale accept no longer resolves to a skill token, it must not rewrite unrelated text.
@@ -132,6 +132,8 @@ Validity rules:
 ### OMP 19.2.0 compatibility seam
 
 Public provider registration is sufficient to supply suggestions, but the public extension UI does not expose the live composer/caret or a way to register `$` as an automatic popup trigger. During synchronous `ctx.ui.addAutocompleteProvider(...)` registration, the integration briefly wraps the host's `InteractiveMode.prototype.addAutocompleteProvider` to capture that mode's live composer, then immediately restores the method. This depends on OMP 19.2.0's interactive implementation, not a stable extension API. Recheck the registration call chain and composer edit/key contracts on every host upgrade; keep the wrapper scoped to registration rather than intercepting future registrations globally.
+
+In OMP 19.2.0 and 19.8.14, `showReplacements` builds `{ value, label }` rows with `items.map`. `skillReplacementValues` adapts `map` on that one input array to attach the matching skill description to the host-created row. No shared prototype or renderer changes. Recheck this conversion on upgrades: if the host stops mapping the array, names still work but descriptions may disappear. Prefer a native rich replacement API when available.
 
 ## Hidden model context injection
 
@@ -187,11 +189,14 @@ In the standard interactive composer with installed skills:
 2. Type `$` at the start and after whitespace or a supported punctuation boundary. Check for a single native menu. Filter with a partial skill name, navigate, then accept with Tab and Enter in separate trials. Try Enter immediately after typing, before the menu refreshes: the first Enter should complete, not submit.
 3. Accept with the caret inside a token and trailing text after it. Confirm the whole token is replaced, `$` is retained, and one undo restores the draft. Include surrounding placeholders or atoms where available.
 4. Test Escape and deletion of the whole token, including an otherwise empty draft. The popup should close without submitting or reopening on repaint; editing into a new token can reopen it. Check that no second menu appears during slow refreshes or transitions from another provider.
-5. Check `/`, file/`@`, and `^` model completion still work. Try a narrow terminal and a long skill description; inspect native menu layout and navigation.
+5. Check `/`, file/`@`, and `^` model completion still work. In a wide terminal, check the description column follows each `$name` after filtering and navigation. Narrow the terminal and check that OMP truncates or hides descriptions. Accept a row and verify only its `$name` is inserted.
 6. Check that only installed mentions are decorated in the draft. Submit a prompt with repeated known and unknown mentions: the user message stays unchanged and the hidden context contains each known skill once, in first-seen order. Separately check an older displayed entry with a known token, an unknown token, then the known token again; the second known token should still render as inline code.
+7. With word completion enabled, accept a prediction with Right after dismissing the skill menu. Backspace through the word to `$` and then an empty draft. Retype `$` and the same letter. Each edit must leave only the typed text, even with cached predictions. Check that Right still accepts the selected skill at line end and ordinary prose predictions still work.
 
 ## Regression history
 
+- **Missing skill descriptions:** Passing ordinary strings to `showReplacements` lost the detail column. Keep descriptions on the popup rows only, not in replacement text or manually padded labels.
+- **Word and prompt predictions (OMP 19.2.0 and 19.8.6):** Never synthesize Tab from an edit listener. `handleDraftKey` accepts a matching prediction before requesting suggestions, so a cached answer could reinsert text on every keystroke, including Backspace. Open the native replacement list directly; only explicit acceptance should edit the draft.
 - **OMP 18.x custom editor only:** The extension-owned list could double-render with a debounced native list, wrap long descriptions, stay visible after deletion, reopen after native acceptance, or lose Escape/early Enter while a stale native list was active. The 19.2.0 port removes the second list and editor replacement. Keep the dismissal, empty-draft, and early-acceptance checks: native popup state and refresh timing still matter.
 - **Old host imports and theme state:** Loading coding-agent runtime modules from disk caused slow cold starts and a second theme singleton; decorator signature changes also broke rendering. The native composer and host runtime replace that setup. `SelectList` is no longer exported by OMP 19.2.0.
 - **Completion integrity:** Prefix-only replacement duplicated the token tail with an interior caret; stale acceptance could corrupt unrelated text. Preserve whole-token, one-edit replacement and the stale-span guard.

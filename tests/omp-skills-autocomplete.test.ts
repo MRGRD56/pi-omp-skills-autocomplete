@@ -254,6 +254,75 @@ describe("native composer completion", () => {
 		expect(composer.completing()).toBe(false);
 	});
 
+	test("a cached word is not reinserted on Backspace or when retyping a skill prefix", async () => {
+		const { composer, submitted } = createHarness(baseProvider(), [
+			{ name: "skill:sound", source: "skill", description: "Sound skill" },
+		]);
+		fieldEdit(composer, "$s");
+		await until(() => composer.completing());
+		key(composer, "escape");
+		composer.setWordCompletion({
+			revision: () => 0,
+			getWordCompletion(lines, line, col) {
+				const prefix = lines[line]!.slice(0, col);
+				return prefix === "$s" || prefix === "s" ? "oon" : null;
+			},
+			wordCompletionFeedback() {},
+		});
+		key(composer, "right");
+		expect(composer.text()).toBe("$soon");
+
+		for (const expected of ["$soo", "$so", "$s", "$", ""]) {
+			fieldEdit(composer, "", composer.cursor() - 1, composer.cursor());
+			expect(composer.text()).toBe(expected);
+			expect(composer.cursor()).toBe(expected.length);
+		}
+		expect(composer.completing()).toBe(false);
+		fieldEdit(composer, "$");
+		fieldEdit(composer, "s");
+		expect(composer.text()).toBe("$s");
+		key(composer, "right");
+		expect(composer.text()).toBe("$sound");
+		expect(submitted).toEqual([]);
+
+		composer.setText("s");
+		key(composer, "tab");
+		expect(composer.text()).toBe("soon ");
+	});
+
+	test("a bare $ opens the skill menu without accepting a matching prompt prediction", () => {
+		const { composer } = createHarness();
+		composer.setPredictions({ choices: () => ["$soon"], shown() {}, accepted() {} });
+		fieldEdit(composer, "$");
+		expect(composer.text()).toBe("$");
+		expect(composer.completing()).toBe(true);
+		key(composer, "right");
+		expect(composer.text()).toBe("$alpha");
+		fieldEdit(composer, "", 1, composer.cursor());
+		expect(composer.text()).toBe("$");
+		fieldEdit(composer, "", 0, 1);
+		expect(composer.text()).toBe("");
+		expect(composer.completing()).toBe(false);
+	});
+
+	test("filtered rows show the right description but only insert the selected skill name", () => {
+		const { composer } = createHarness(baseProvider(), [
+			{ name: "skill:also", source: "skill", description: "Another match" },
+			{ name: "skill:sound", source: "skill", description: "Generate\n\u001b[33maudio\u001b[0m" },
+		]);
+		fieldEdit(composer, "$");
+		fieldEdit(composer, "s");
+		const overlay = composer.node.children().find(node => node.kind === "overlay");
+		const rows = overlay!.children()[0]!.children()[0]!.children();
+		expect(rows.map(row => row.props())).toMatchObject([
+			{ term: { label: "$sound", detail: "Generate audio" } },
+			{ term: { label: "$also", detail: "Another match" } },
+		]);
+		key(composer, "down");
+		key(composer, "tab");
+		expect(composer.text()).toBe("$also");
+	});
+
 	test("activating a native row applies it without reopening the popup", async () => {
 		const { composer } = createHarness();
 		fieldEdit(composer, "$");

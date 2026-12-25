@@ -1,5 +1,6 @@
 import type { AutocompleteProviderFactory, ComposerDecorator, ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { jsx } from "@oh-my-pi/pi-tui";
+import { singleLine, stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
 
 type AutocompleteProvider = Parameters<AutocompleteProviderFactory>[0];
 type AutocompleteItem = Parameters<AutocompleteProvider["applyCompletion"]>[3];
@@ -78,7 +79,7 @@ function getSkills(pi: ExtensionAPI): SkillInfo[] {
 		.filter(command => command.source === "skill" && command.name.startsWith(SKILL_PREFIX))
 		.map(command => ({
 			name: command.name.slice(SKILL_PREFIX.length),
-			description: command.description,
+			description: command.description && singleLine(stripControl(command.description)),
 		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -131,17 +132,37 @@ function findSkillSpan(line: string, cursorCol: number): SkillSpan | null {
 	return { start, end, query: token.query, prefix: token.prefix };
 }
 
-function buildSkillItems(skills: SkillInfo[], query: string): AutocompleteItem[] {
+function rankSkills(skills: SkillInfo[], query: string) {
 	return skills
 		.map(skill => ({ skill, score: scoreSkill(query, skill.name) }))
 		.filter(entry => entry.score > 0)
 		.sort((a, b) => b.score - a.score || a.skill.name.localeCompare(b.skill.name))
-		.slice(0, 30)
-		.map(({ skill }) => ({
-			value: `$${skill.name}`,
-			label: `$${skill.name}`,
-			description: skill.description,
-		}));
+		.slice(0, 30);
+}
+
+function buildSkillItems(skills: SkillInfo[], query: string): AutocompleteItem[] {
+	return rankSkills(skills, query).map(({ skill }) => ({
+		value: `$${skill.name}`,
+		label: `$${skill.name}`,
+		description: skill.description,
+	}));
+}
+
+function skillReplacementValues(skills: SkillInfo[], query: string): string[] {
+	const ranked = rankSkills(skills, query);
+	const values = ranked.map(({ skill }) => `$${skill.name}`);
+	// OMP 19.2 and 19.8 build popup rows with items.map(value => ({ value, label: value })).
+	// Decorate only rows built from this array; the replacement itself must stay a plain string.
+	values.map = (project, thisArg) =>
+		ranked.map(({ skill }, index) => {
+			const value = values[index]!;
+			const row = project.call(thisArg, value, index, values);
+			if (skill.description && row && typeof row === "object" && "value" in row && row.value === value) {
+				Object.assign(row, { description: skill.description });
+			}
+			return row;
+		});
+	return values;
 }
 
 function createSkillProvider(
@@ -178,9 +199,9 @@ function createSkillProvider(
 			// token would duplicate the characters that sit after it.
 			if (span.end !== cursorCol) return null;
 
-			const first = buildSkillItems(getCache().skills, span.query)[0];
-			if (!first?.value.startsWith(span.prefix) || first.value === span.prefix) return null;
-			return first.value.slice(span.prefix.length);
+			const name = rankSkills(getCache().skills, span.query)[0]?.skill.name;
+			if (!name?.startsWith(span.query) || name === span.query) return null;
+			return name.slice(span.query.length);
 		},
 	};
 
@@ -236,7 +257,6 @@ function registerSkillProvider(
 }
 
 function installSkillTrigger(pi: ExtensionAPI, composer: Composer, getCache: () => SkillCache): () => void {
-	let pendingCaret: number | undefined;
 	const getSpan = (text: string, caret: number): SkillSpan | null => {
 		const start = caret === 0 ? 0 : text.lastIndexOf("\n", caret - 1) + 1;
 		const newline = text.indexOf("\n", caret);
@@ -244,31 +264,25 @@ function installSkillTrigger(pi: ExtensionAPI, composer: Composer, getCache: () 
 		return span && { ...span, start: span.start + start, end: span.end + start };
 	};
 	const removeEdit = composer.addEditListener(() => {
-		pendingCaret = undefined;
 		if (composer.vimMode() === "normal" || composer.completing()) return;
-		const caret = composer.cursor();
-		const span = getSpan(composer.text(), caret);
-		if (!span || !getCache().skills.some(skill => scoreSkill(span.query, skill.name) > 0)) return;
-		const tab = pi.pi.getKeybindings().keysFor("tui.input.tab")[0];
-		if (!tab) return;
-		pendingCaret = caret;
-		composer.handleDraftKey({ id: tab, kind: "press", raw: "\t" });
+		const span = getSpan(composer.text(), composer.cursor());
+		if (!span) return;
+		// A synthetic Tab would accept cached word or prompt predictions, even on Backspace.
+		const values = skillReplacementValues(getCache().skills, span.query);
+		if (values.length) composer.showReplacements(span.start, span.end, values);
 	});
 	const removeKey = composer.addKeyHandler(key => {
-		const kb = pi.pi.getKeybindings();
-		const pending = pendingCaret;
-		pendingCaret = undefined;
+		// A real Tab can also complete after moving the caret into an existing token.
+		if (!pi.pi.getKeybindings().matches(key, "tui.input.tab")) return false;
 		if (composer.completing() || (composer.vimMode() !== null && composer.vimMode() !== "insert")) return false;
 		const caret = composer.cursor();
-		const tab = kb.matches(key, "tui.input.tab");
 		// Let the composer handle Tab while text is selected.
-		if (tab && composer.field.fieldSelection?.range(caret)) return false;
-		const acceptPending = pending === caret && (kb.matches(key, "tui.input.submit") || key.raw === "\n");
-		if (!tab && !acceptPending) return false;
+		if (composer.field.fieldSelection?.range(caret)) return false;
 		const span = getSpan(composer.text(), caret);
-		const item = span && buildSkillItems(getCache().skills, span.query)[0];
-		if (!span || !item) return false;
-		composer.replaceRange(span.start, span.end, item.value);
+		if (!span) return false;
+		const first = rankSkills(getCache().skills, span.query)[0];
+		if (!first) return false;
+		composer.replaceRange(span.start, span.end, `$${first.skill.name}`);
 		return true;
 	});
 	return () => {

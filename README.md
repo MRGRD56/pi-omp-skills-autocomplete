@@ -35,8 +35,8 @@ Both versions discover installed skills from `skill:<name>` commands, complete `
 ### OMP
 
 - Stacks a skill provider through `ctx.ui.addAutocompleteProvider` without replacing the native composer or its built-in providers (including `^` model completion).
-- `$` opens OMP's native autocomplete menu in supported trigger positions, including after whitespace or `(`, `[`, `{`, `,`, or `;`. The extension doesn't render a second menu.
-- Tab or Enter accepts the skill, replacing the whole `$token` even with the caret inside it. Trailing text is preserved; after acceptance, Enter submits normally.
+- `$` opens a native list of skill names after whitespace, `(`, `[`, `{`, `,`, `;`, or at the start of the prompt. Descriptions appear in a second column when space permits. Typing and deleting characters filters the list without accepting word predictions.
+- Tab or Enter accepts the skill, replacing the whole `$token` even with the caret inside it. Right also accepts at the end of a line. Trailing text is preserved; after acceptance, Enter submits normally.
 - Escape dismisses the menu without changing the prompt. Deleting the active token closes the skill menu.
 - Known mentions are highlighted in the draft. Submitted prompts remain normal user messages; the compatibility renderer only applies to older displayed `skills-autocomplete-prompt` entries.
 - Targets OMP 19.2.0's standard interactive terminal composer. Vim modes and Tern have not been verified.
